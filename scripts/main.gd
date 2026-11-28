@@ -15,7 +15,8 @@ const ENEMY_SIZE := Vector2(40, 36)
 
 var grid := {}               # Vector2i -> String tile type
 var bumps := {}              # Vector2i -> remaining bump anim time
-var coins: Array = []        # Vector2 positions
+var coins: Array = []        # Vector2 positions (each one is a piece of food)
+var coin_kind: Array = []    # food type per coin, same order as coins
 var enemies: Array = []      # Dictionaries
 var particles: Array = []    # Dictionaries
 var popups: Array = []       # floating score text
@@ -169,6 +170,7 @@ func build_level() -> void:
 		add_enemy(ex, "roller")
 	for ex in [40, 60, 82, 98, 120]:
 		add_enemy(ex, "flyer")
+	assign_foods()
 
 
 func add_enemy(tx: int, kind: String) -> void:
@@ -610,9 +612,12 @@ func hit_block(tp: Vector2i) -> void:
 			powerups.append({"p": Vector2(tp.x * T + 6, (tp.y - 1) * T + 6), "type": power_blocks[tp]})
 			burst(Vector2((tp.x + 0.5) * T, tp.y * T), Color(1, 0.85, 0.4), 14, 240.0)
 		else:
+			var bk := food_pick(tp.x * 31 + tp.y * 7)
+			var bpts: int = FOODS[bk]["pts"]
+			var bname: String = FOODS[bk]["name"]
 			coin_count += 1
-			score += 200
-			popups.append({"pos": Vector2((tp.x + 0.5) * T - 10, tp.y * T - 8), "text": "+200", "life": 0.9, "col": Color(1, 0.9, 0.2)})
+			score += bpts * 2
+			popups.append({"pos": Vector2((tp.x + 0.5) * T - 40, tp.y * T - 8), "text": "%s +%d" % [bname, bpts * 2], "life": 1.1, "col": Color(1, 0.95, 0.5)})
 			burst(Vector2((tp.x + 0.5) * T, tp.y * T), Color(1, 0.9, 0.2), 10, 220.0)
 		kill_enemies_above(tp)
 	elif k == "B":
@@ -674,10 +679,15 @@ func update_coins(dt: float) -> void:
 				coins[i] = cpos.move_toward(pc, 560.0 * dt)
 	for i in range(coins.size() - 1, -1, -1):
 		if coins[i].distance_to(pc) < 30.0:
-			burst(coins[i], Color(1, 0.95, 0.3), 8, 160.0)
+			var fk: int = coin_kind[i]
+			var fpts: int = FOODS[fk]["pts"]
+			var fname: String = FOODS[fk]["name"]
+			burst(coins[i], Color(1, 0.9, 0.5), 8, 160.0)
+			popups.append({"pos": coins[i] + Vector2(-30, -20), "text": "%s +%d" % [fname, fpts], "life": 0.8, "col": Color(1, 0.95, 0.7)})
 			coins.remove_at(i)
+			coin_kind.remove_at(i)
 			coin_count += 1
-			score += 100
+			score += fpts
 			if coin_count % 25 == 0:
 				lives += 1
 				popups.append({"pos": p_pos + Vector2(0, -40), "text": "1UP!", "life": 1.2, "col": Color(0.4, 1, 0.5)})
@@ -1170,7 +1180,7 @@ func draw_tiles() -> void:
 					draw_rect(r, Color("f2a925").lerp(Color("ffd25a"), glow - 0.5))
 					draw_rect(r, Color("8a5a00"), false, 3.0)
 					draw_rect(Rect2(r.position + Vector2(3, 3), Vector2(T - 6, 5)), Color(1, 1, 1, 0.55))
-					draw_string(font, r.position + Vector2(0, 36), "?", HORIZONTAL_ALIGNMENT_CENTER, T, 34, Color("7a2410"))
+					draw_tudung(r.position + Vector2(T / 2.0, T / 2.0 - 2.0))
 				"U":
 					draw_rect(r, Color("a48a6a"))
 					draw_rect(r, Color("5e4a30"), false, 3.0)
@@ -1196,14 +1206,15 @@ func draw_tiles() -> void:
 
 
 func draw_coins() -> void:
-	for c in coins:
-		var cp: Vector2 = c
-		var w := absf(cos(t * 5.0 + cp.x * 0.01)) * 11.0 + 3.0
+	for i in coins.size():
+		var cp: Vector2 = coins[i]
+		if cp.x < cam_x - 40.0 or cp.x > cam_x + SCREEN_W + 40.0:
+			continue
 		var y := cp.y + sin(t * 3.0 + cp.x * 0.02) * 3.0
-		draw_circle(Vector2(cp.x, y), 18.0, Color(1, 0.85, 0.3, 0.2))
-		draw_colored_polygon(ellipse_pts(Vector2(cp.x, y), w, 14.0), Color("d9971a"))
-		draw_colored_polygon(ellipse_pts(Vector2(cp.x, y), maxf(1.0, w - 2.5), 11.5), Color("ffd24a"))
-		draw_colored_polygon(ellipse_pts(Vector2(cp.x, y), maxf(1.0, w * 0.45), 6.0), Color("f2b632"))
+		draw_circle(Vector2(cp.x, y), 24.0, Color(1, 0.9, 0.5, 0.25))
+		draw_circle(Vector2(cp.x, y), 20.0, Color(1, 0.95, 0.82, 0.92))
+		draw_arc(Vector2(cp.x, y), 20.0, 0, TAU, 24, WOOD, 2.0)
+		draw_food(Vector2(cp.x, y), coin_kind[i])
 
 
 ## The finish line: a warung mamak with the Jalur Gemilang flying over it.
@@ -1595,7 +1606,7 @@ func draw_hud() -> void:
 	draw_rect(Rect2(0, 49, SCREEN_W, 3), GOLD)
 	txt("MARKAH", Vector2(30, 22), 16, Color("ffd9a0"))
 	txt("%06d" % score, Vector2(30, 46), 26, Color.WHITE)
-	txt("DUIT (RM)", Vector2(260, 22), 16, Color("ffe14a"))
+	txt("MAKANAN", Vector2(260, 22), 16, Color("ffe14a"))
 	txt("x %02d" % coin_count, Vector2(260, 46), 26, Color.WHITE)
 	txt("NEGERI", Vector2(500, 22), 16, Color("b8e6a0"))
 	txt(str(levels[cur_level]["desc"]).to_upper(), Vector2(500, 46), 26, Color.WHITE)
@@ -1648,7 +1659,7 @@ func draw_hud() -> void:
 		var bounce := absf(sin(t * 3.0)) * 10.0
 		draw_mamak(Vector2(640, 520 - bounce), 4.4, 1.0, 0.0, faces[fi], false, false, true)
 		txt("ARROWS / WASD: move    SPACE: jump (again in air = DOUBLE JUMP)    SHIFT: run    C: tarik dash", Vector2(0, 580), 20, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
-		txt("Stomp cones, durians and kites. Grab RM coins. Bonk ? blocks for teh tarik, sambal and duit raya.", Vector2(0, 610), 20, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
+		txt("Stomp cones, durians and kites. Collect kuih, satay, nasi lemak and cendol! Bonk the tudung saji blocks for surprises.", Vector2(0, 610), 20, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
 		txt("Reach the warung mamak at the end for teh tarik and roti canai!", Vector2(0, 640), 20, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
 		txt("PRESS ENTER / SPACE / TAP TO START", Vector2(0, 695), 30, Color(1, 1, 1, 0.55 + pulse * 0.45), HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
 	elif state == "menu":
@@ -1687,7 +1698,7 @@ func draw_hud() -> void:
 		txt("TAMAT!", Vector2(0, 170), 90, Color("ff6a5a"), HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
 		txt("Markah %06d  -  ENTER: cuba lagi     M: menu" % score, Vector2(0, 230), 30, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
 	elif state == "win":
-		txt("Markah %06d   -   RM %d" % [score, coin_count], Vector2(0, 640), 30, CREAM, HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
+		txt("Markah %06d   -   Makanan %d" % [score, coin_count], Vector2(0, 640), 30, CREAM, HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
 		txt("ENTER: main lagi     M: menu", Vector2(0, 685), 22, Color(1, 1, 1, 0.85), HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
 
 
@@ -1906,3 +1917,85 @@ func update_cutscene(dt: float) -> void:
 	if cut_t >= CUT_ZOOM + CUT_BODY:
 		cut_t = CUT_ZOOM + CUT_BODY
 		state = "win"
+
+
+# ----------------------------------------------------------------- food ---
+
+const FOODS := [
+	{"name": "KUIH LAPIS", "pts": 100},
+	{"name": "SATAY", "pts": 150},
+	{"name": "NASI LEMAK", "pts": 200},
+	{"name": "CENDOL", "pts": 300},
+]
+
+
+## Common food is cheap, cendol is rare and worth the most.
+func food_pick(seed_n: int) -> int:
+	var r := int(hash01(seed_n) * 10.0)
+	if r < 5:
+		return 0
+	if r < 8:
+		return 1
+	if r < 9:
+		return 2
+	return 3
+
+
+func assign_foods() -> void:
+	coin_kind.clear()
+	for c in coins:
+		var cp: Vector2 = c
+		coin_kind.append(food_pick(int(cp.x) + int(cp.y) * 7))
+
+
+func draw_food(c: Vector2, kind: int) -> void:
+	match kind:
+		0:
+			# kuih lapis: layered pink and cream steamed cake
+			for i in 6:
+				draw_rect(Rect2(c + Vector2(-15, -11 + i * 3.6), Vector2(30, 3.6)), Color("e9608f") if i % 2 == 0 else Color("fff0e0"))
+			draw_rect(Rect2(c + Vector2(-15, -11), Vector2(30, 22)), INK, false, 2.0)
+		1:
+			# satay: three skewered meat pieces
+			draw_line(c + Vector2(-17, 12), c + Vector2(17, -12), Color("d9b87a"), 3.0)
+			for i in 3:
+				var sp := c + Vector2(-7.0 + i * 8.0, 6.0 - i * 5.6)
+				draw_circle(sp, 6.0, Color("a85a2a"))
+				draw_circle(sp + Vector2(-1.5, -1.5), 2.5, Color("d98a4a"))
+				draw_line(sp + Vector2(-4, 1), sp + Vector2(4, -1), Color("5e3519"), 1.5)
+		2:
+			# nasi lemak on a banana leaf
+			draw_colored_polygon(PackedVector2Array([c + Vector2(0, -17), c + Vector2(18, 0), c + Vector2(0, 14), c + Vector2(-18, 0)]), Color("3f9a4a"))
+			draw_polyline(PackedVector2Array([c + Vector2(0, -17), c + Vector2(18, 0), c + Vector2(0, 14), c + Vector2(-18, 0), c + Vector2(0, -17)]), Color("23602c"), 2.0)
+			draw_circle(c + Vector2(0, -1), 8.0, Color("fffaf0"))
+			draw_circle(c + Vector2(-3, -3), 3.0, RED)
+			draw_colored_polygon(ellipse_pts(c + Vector2(7, 5), 5.0, 3.5), Color.WHITE)
+			draw_circle(c + Vector2(7, 5), 1.8, GOLD)
+			draw_circle(c + Vector2(-8, 5), 2.0, Color("9bd68a"))
+		3:
+			# cendol: bowl of coconut milk, green jelly, gula melaka
+			draw_colored_polygon(PackedVector2Array([c + Vector2(-15, -3), c + Vector2(15, -3), c + Vector2(10, 12), c + Vector2(-10, 12)]), Color("f4f1ea"))
+			draw_colored_polygon(ellipse_pts(c + Vector2(0, -4), 15.0, 6.0), Color("fffaf0"))
+			for i in 5:
+				draw_line(c + Vector2(-9.0 + i * 4.5, -6), c + Vector2(-7.0 + i * 4.5, -1), Color("4fbf5a"), 2.5)
+			draw_circle(c + Vector2(0, -9), 5.0, Color("7a3f1a"))
+			draw_circle(c + Vector2(-8, -7), 2.0, Color("a8203a"))
+			draw_circle(c + Vector2(8, -7), 2.0, Color("a8203a"))
+			draw_polyline(PackedVector2Array([c + Vector2(-15, -3), c + Vector2(-10, 12), c + Vector2(10, 12), c + Vector2(15, -3)]), INK, 2.0)
+
+
+## Woven food cover (tudung saji): replaces the "?" on surprise blocks.
+func draw_tudung(c: Vector2) -> void:
+	var base := c + Vector2(0, 7)
+	var pts := PackedVector2Array()
+	for i in 17:
+		var a := PI + PI * float(i) / 16.0
+		pts.append(base + Vector2(cos(a) * 16.0, sin(a) * 16.0))
+	draw_colored_polygon(pts, RED)
+	for k in 3:
+		draw_arc(base, 5.0 + k * 5.0, PI, TAU, 14, Color(1, 0.85, 0.4, 0.9), 1.6)
+	draw_line(base, base + Vector2(0, -16), Color(1, 0.85, 0.4, 0.9), 1.6)
+	draw_line(base, base + Vector2(-11, -11), Color(1, 0.85, 0.4, 0.9), 1.6)
+	draw_line(base, base + Vector2(11, -11), Color(1, 0.85, 0.4, 0.9), 1.6)
+	draw_rect(Rect2(base + Vector2(-18, -1), Vector2(36, 5)), WOOD_D)
+	draw_circle(base + Vector2(0, -18), 3.5, GOLD)
