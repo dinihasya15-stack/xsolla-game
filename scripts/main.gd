@@ -583,6 +583,11 @@ func update_play(dt: float) -> void:
 
 	# fall in a pit
 	if p_pos.y > H * T + 60:
+		if settings.god_mode:
+			p_pos = checkpoint
+			p_vel = Vector2.ZERO
+			invuln = 1.0
+			return
 		kill_player(true)
 		return
 
@@ -749,7 +754,7 @@ func kill_player(force := false) -> void:
 	if state != "play":
 		return
 	if not force:
-		if invuln > 0.0:
+		if settings.god_mode or invuln > 0.0:
 			return
 		if shield:
 			# the shield absorbs one hit

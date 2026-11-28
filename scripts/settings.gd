@@ -6,6 +6,8 @@ var panel: PanelContainer
 var slider: HSlider
 var value_label: Label
 var mute_box: CheckBox
+var god_box: CheckBox
+var god_mode := false   # read by main.gd: no damage from enemies or shots
 
 
 func _ready() -> void:
@@ -71,6 +73,12 @@ func _ready() -> void:
 	mute_box.focus_mode = Control.FOCUS_NONE
 	mute_box.toggled.connect(func(on: bool) -> void: AudioServer.set_bus_mute(0, on))
 	box.add_child(mute_box)
+
+	god_box = CheckBox.new()
+	god_box.text = "God mode (no damage)"
+	god_box.focus_mode = Control.FOCUS_NONE
+	god_box.toggled.connect(func(on: bool) -> void: god_mode = on)
+	box.add_child(god_box)
 
 
 func _on_volume_changed(v: float) -> void:
