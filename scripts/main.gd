@@ -32,9 +32,10 @@ var boss_shots: Array = []   # plasma bolts fired by the boss
 var state := "title"         # title, menu, play, dead, over, win
 
 # level select
-const PER_PAGE := 6
-const COLS := 3
-var levels := [{"name": "Test", "desc": "Kuala Lumpur", "open": true}]
+const PER_PAGE := 4
+const COLS := 2
+const LEVEL_COUNT := 16     # 4 pages x 4 levels
+var levels := [{"name": "Test", "desc": "Neon streets of KL", "open": true}]
 var menu_sel := 0
 var cur_level := 0
 var t := 0.0
@@ -78,7 +79,7 @@ var settings: CanvasLayer
 
 
 func _ready() -> void:
-	for i in range(2, 13):
+	for i in range(2, LEVEL_COUNT + 1):
 		levels.append({"name": "Level %d" % i, "desc": "Coming soon", "open": false})
 	font = ThemeDB.fallback_font
 	settings = preload("res://scripts/settings.gd").new()
@@ -287,11 +288,11 @@ func page_count() -> int:
 
 func card_rect(i: int) -> Rect2:
 	var local := i % PER_PAGE
-	return Rect2(100 + (local % COLS) * 370, 200 + (local / COLS) * 200, 340, 180)
+	return Rect2(285 + (local % COLS) * 370, 200 + (local / COLS) * 200, 340, 180)
 
 
 func arrow_rect(dir: int) -> Rect2:
-	return Rect2(20 if dir < 0 else 1200, 300, 60, 100)
+	return Rect2(190 if dir < 0 else 1030, 340, 60, 100)
 
 
 func change_page(dir: int) -> void:
@@ -1899,7 +1900,7 @@ func draw_hud() -> void:
 			var can: bool = cur_page + d >= 0 and cur_page + d < page_count()
 			var ac := GOLD if can else Color(1, 1, 1, 0.2)
 			var m := ar.get_center()
-			var pts := PackedVector2Array([m + Vector2(-d * 18, 0), m + Vector2(d * 18, -34), m + Vector2(d * 18, 34)])
+			var pts := PackedVector2Array([m + Vector2(d * 18, 0), m + Vector2(-d * 18, -34), m + Vector2(-d * 18, 34)])
 			draw_colored_polygon(pts, ac)
 		txt("PAGE %d / %d" % [cur_page + 1, page_count()], Vector2(0, 640), 28, Color("ffe14a"), HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
 		txt("ARROWS: choose / change page     ENTER / SPACE / CLICK / TAP: play     ESC: back", Vector2(0, 685), 20, Color(1, 1, 1, 0.85), HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
