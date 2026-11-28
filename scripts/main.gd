@@ -13,6 +13,12 @@ const FLAG_X := 150
 const PLAYER_SIZE := Vector2(30, 42)
 const ENEMY_SIZE := Vector2(40, 36)
 
+# boss arena: flat ground after the stairs
+const BOSS_SIZE := Vector2(96, 96)
+const BOSS_HP := 3
+const ARENA_L := 144.0 * T
+const BOSS_TRIGGER_X := 146.0 * T
+
 var grid := {}               # Vector2i -> String tile type
 var bumps := {}              # Vector2i -> remaining bump anim time
 var coins: Array = []        # Vector2 positions (each one is a piece of food)
@@ -20,6 +26,8 @@ var coin_kind: Array = []    # food type per coin, same order as coins
 var enemies: Array = []      # Dictionaries
 var particles: Array = []    # Dictionaries
 var popups: Array = []       # floating score text
+var boss := {}               # end-of-level boss state (see reset_boss)
+var boss_shots: Array = []   # plasma bolts fired by the boss
 
 var state := "title"         # title, menu, play, dead, over, win
 
@@ -171,6 +179,7 @@ func build_level() -> void:
 	for ex in [40, 60, 82, 98, 120]:
 		add_enemy(ex, "flyer")
 	assign_foods()
+	reset_boss()
 
 
 func add_enemy(tx: int, kind: String) -> void:
@@ -257,6 +266,8 @@ func reset_player() -> void:
 
 
 func respawn() -> void:
+	if not boss["done"]:
+		reset_boss()   # dying mid-fight resets the boss
 	p_pos = checkpoint
 	p_vel = Vector2.ZERO
 	p_face = 1
@@ -581,6 +592,10 @@ func update_play(dt: float) -> void:
 			dash_unlocked = true
 			popups.append({"pos": p_pos + Vector2(-30, -85), "text": "TARIK DASH UNLOCKED! (C / button)", "life": 2.8, "col": Color(1, 0.7, 0.3)})
 
+	if p_pos.x > 130 * T and checkpoint.x < 130 * T:
+		checkpoint = Vector2(131 * T, (GROUND_Y - 1) * T - 4)
+		popups.append({"pos": p_pos + Vector2(0, -50), "text": "CHECKPOINT!", "life": 1.4, "col": Color(0.4, 1, 0.6)})
+
 	# fall in a pit
 	if p_pos.y > H * T + 60:
 		if settings.god_mode:
@@ -594,9 +609,10 @@ func update_play(dt: float) -> void:
 	update_coins(dt)
 	update_powerups()
 	update_enemies(dt)
+	update_boss(dt)
 
-	# goal
-	if p_pos.x > FLAG_X * T and state == "play":
+	# goal (only open once the boss is beaten)
+	if p_pos.x > FLAG_X * T and state == "play" and boss["done"]:
 		var bonus := int(time_left) * 10
 		score += 1000 + bonus
 		popups.append({"pos": p_pos + Vector2(0, -60), "text": "+%d" % (1000 + bonus), "life": 2.0, "col": Color(1, 0.85, 0.2)})
@@ -739,6 +755,125 @@ func update_enemies(dt: float) -> void:
 			else:
 				kill_player()
 				return
+
+
+# ----------------------------------------------------------------- boss ---
+
+func reset_boss() -> void:
+	boss = {
+		"p": Vector2(7400, GROUND_Y * T - BOSS_SIZE.y),
+		"vy": 0.0, "jvx": 0.0, "on_floor": true,
+		"hp": BOSS_HP, "active": false, "stun": 0.0,
+		"dir": -1, "cd": 1.5, "dying": 0.0, "done": false,
+	}
+	boss_shots.clear()
+
+
+func update_boss(dt: float) -> void:
+	if boss["done"] or state != "play":
+		return
+	if not boss["active"]:
+		if p_pos.x > BOSS_TRIGGER_X:
+			boss["active"] = true
+			popups.append({"pos": Vector2(p_pos.x - 80, 200), "text": "BOSS: RAJA DURIAN", "life": 2.2, "col": Color(1, 0.4, 0.5)})
+		return
+
+	# energy barrier keeps the player in the arena
+	p_pos.x = clampf(p_pos.x, ARENA_L, W * T - PLAYER_SIZE.x)
+
+	var bp: Vector2 = boss["p"]
+	if boss["dying"] > 0.0:
+		boss["dying"] -= dt
+		burst(bp + Vector2(randf() * BOSS_SIZE.x, randf() * BOSS_SIZE.y), Color(1, 0.6, 0.2), 3, 260.0)
+		if boss["dying"] <= 0.0:
+			boss["done"] = true
+			score += 5000
+			burst(bp + BOSS_SIZE * 0.5, Color(1, 0.9, 0.3), 60, 420.0)
+			popups.append({"pos": bp + Vector2(0, -20), "text": "BOSS DEFEATED! +5000", "life": 2.5, "col": Color(1, 1, 0.3)})
+		return
+
+	var rage: int = BOSS_HP - int(boss["hp"])   # 0..2, boss gets nastier as it is hurt
+	boss["stun"] = maxf(0.0, boss["stun"] - dt)
+	boss["cd"] -= dt
+	var stunned: bool = boss["stun"] > 0.0
+	var to_player := signf((p_pos.x + PLAYER_SIZE.x * 0.5) - (bp.x + BOSS_SIZE.x * 0.5))
+
+	var vx := 0.0
+	if not stunned:
+		if boss["on_floor"]:
+			if to_player != 0.0:
+				boss["dir"] = int(to_player)
+			vx = boss["dir"] * (60.0 + rage * 35.0)
+			if boss["cd"] <= 0.0:
+				if randf() < 0.5:
+					boss["vy"] = -950.0               # leap towards the player
+					boss["jvx"] = boss["dir"] * (200.0 + rage * 60.0)
+					boss["on_floor"] = false
+				else:
+					boss_shoot(rage)
+				boss["cd"] = 1.9 - rage * 0.35
+		else:
+			vx = boss["jvx"]
+
+	var vy: float = boss["vy"] + GRAVITY * dt
+	var res := move_box(bp, BOSS_SIZE, Vector2(vx, vy), dt)
+	bp = res["p"]
+	bp.x = clampf(bp.x, ARENA_L, W * T - BOSS_SIZE.x)
+	boss["p"] = bp
+	var landed: bool = res["floor"] and not boss["on_floor"]
+	boss["on_floor"] = res["floor"]
+	boss["vy"] = 0.0 if res["floor"] else res["v"].y
+	if landed:
+		burst(bp + Vector2(BOSS_SIZE.x * 0.5, BOSS_SIZE.y), Color(1, 0.8, 1), 14, 220.0)
+
+	# plasma bolts
+	for i in range(boss_shots.size() - 1, -1, -1):
+		var b: Dictionary = boss_shots[i]
+		b["p"] += b["v"] * dt
+		if b["p"].x < ARENA_L - 20.0 or b["p"].x > W * T + 20.0:
+			boss_shots.remove_at(i)
+		elif Rect2(p_pos, PLAYER_SIZE).intersects(Rect2(b["p"] - Vector2(10, 10), Vector2(20, 20))):
+			boss_shots.remove_at(i)
+			kill_player()
+			return
+
+	# touching the boss: stomp (or dash) it, otherwise it hurts. A stunned boss is harmless.
+	if Rect2(p_pos, PLAYER_SIZE).intersects(Rect2(bp, BOSS_SIZE)):
+		var feet := p_pos.y + PLAYER_SIZE.y
+		var stomp := p_vel.y > 50.0 and feet < bp.y + 36.0
+		if stunned:
+			if stomp:
+				p_vel.y = -500.0
+		elif stomp or dash_t > 0.0:
+			hit_boss()
+			p_vel.y = -620.0
+			dash_t = 0.0
+		else:
+			kill_player()
+
+
+func boss_shoot(rage: int) -> void:
+	var bp: Vector2 = boss["p"]
+	var d: int = boss["dir"]
+	boss_shots.append({
+		"p": Vector2(bp.x + BOSS_SIZE.x * 0.5 + d * 60.0, GROUND_Y * T - 26.0),
+		"v": Vector2(d * (300.0 + rage * 80.0), 0.0),
+	})
+
+
+func hit_boss() -> void:
+	var bp: Vector2 = boss["p"]
+	boss["hp"] -= 1
+	boss["stun"] = 1.3
+	boss["vy"] = -300.0
+	boss["on_floor"] = false
+	boss["jvx"] = 0.0
+	score += 500
+	burst(bp + BOSS_SIZE * 0.5, Color(1, 0.5, 0.2), 24, 320.0)
+	popups.append({"pos": bp + Vector2(0, -30), "text": "HIT! +500", "life": 1.0, "col": Color(1, 0.9, 0.3)})
+	if boss["hp"] <= 0:
+		boss["dying"] = 1.6
+		boss_shots.clear()
 
 
 func squash_enemy(e: Dictionary) -> void:
@@ -912,6 +1047,9 @@ func _draw() -> void:
 	draw_coins()
 	draw_powerups()
 	draw_stall()
+	if boss["active"] and not boss["done"]:
+		draw_rect(Rect2(ARENA_L - 4.0, 0, 6, GROUND_Y * T), Color(1, 0.75, 0.3, 0.35 + 0.15 * sin(t * 6.0)))
+	draw_boss()
 	for e in enemies:
 		draw_enemy(e)
 	if state != "title" and state != "menu":
@@ -1296,6 +1434,64 @@ func draw_powerups() -> void:
 				draw_envelope(c, 0.8)
 
 
+## End-of-level boss: Raja Durian, a giant spiky durian king.
+func draw_boss() -> void:
+	if boss["done"]:
+		return
+	var o: Vector2 = boss["p"]
+	if boss["dying"] > 0.0:
+		o += Vector2(randf_range(-4, 4), randf_range(-3, 3))
+	var d: int = boss["dir"]
+	var stunned: bool = boss["stun"] > 0.0
+	var flash := stunned and int(t * 16.0) % 2 == 0
+	var body := Color("f6f6d0") if flash else Color("b5c24a")
+	var spike := Color("e8e8b0") if flash else Color("5f7d27")
+	var c := o + Vector2(48, 54)
+	# feet
+	draw_rect(Rect2(o + Vector2(14, 86), Vector2(28, 10)), WOOD_D)
+	draw_rect(Rect2(o + Vector2(54, 86), Vector2(28, 10)), WOOD_D)
+	# spikes
+	for i in 16:
+		var a := float(i) * TAU / 16.0 + sin(t * 2.0) * 0.04
+		draw_colored_polygon(PackedVector2Array([c + Vector2(cos(a - 0.14), sin(a - 0.14)) * 40.0, c + Vector2(cos(a), sin(a)) * 58.0, c + Vector2(cos(a + 0.14), sin(a + 0.14)) * 40.0]), spike)
+	draw_circle(c, 44.0, body)
+	draw_circle(c + Vector2(-12, -14), 18.0, body.lightened(0.25))
+	draw_arc(c, 44.0, 0, TAU, 32, Color("5f7d27"), 3.0)
+	# gold crown
+	var cr := o + Vector2(48, 6)
+	draw_colored_polygon(PackedVector2Array([cr + Vector2(-22, 8), cr + Vector2(-22, -14), cr + Vector2(-11, -2), cr + Vector2(0, -20), cr + Vector2(11, -2), cr + Vector2(22, -14), cr + Vector2(22, 8)]), GOLD)
+	draw_polyline(PackedVector2Array([cr + Vector2(-22, 8), cr + Vector2(-22, -14), cr + Vector2(-11, -2), cr + Vector2(0, -20), cr + Vector2(11, -2), cr + Vector2(22, -14), cr + Vector2(22, 8), cr + Vector2(-22, 8)]), Color("a8741a"), 2.5)
+	draw_circle(cr + Vector2(0, -2), 4.0, RED)
+	# face
+	if boss["active"]:
+		for s in [-1.0, 1.0]:
+			var side: float = s
+			var ec := c + Vector2(side * 16.0, -6)
+			draw_circle(ec, 10.0, Color.WHITE)
+			draw_circle(ec + Vector2(d * 4.0, 1), 5.0, INK)
+			draw_line(ec + Vector2(side * 13.0, -15), ec + Vector2(-side * 9.0, -6), INK, 4.0)
+	else:
+		for s in [-1.0, 1.0]:
+			var side2: float = s
+			draw_line(c + Vector2(side2 * 16.0 - 8, -6), c + Vector2(side2 * 16.0 + 8, -6), INK, 3.0)
+	# toothy mouth
+	if stunned:
+		draw_colored_polygon(ellipse_pts(c + Vector2(0, 22), 10.0, 8.0), Color("5a1f1a"))
+		for i in 3:
+			draw_colored_polygon(star_pts(c + Vector2(cos(t * 5.0 + i * 2.1) * 30.0, -52.0 + sin(t * 5.0 + i * 2.1) * 4.0), 6.0), GOLD)
+	else:
+		draw_colored_polygon(PackedVector2Array([c + Vector2(-22, 14), c + Vector2(22, 14), c + Vector2(16, 32), c + Vector2(-16, 32)]), Color("5a1f1a"))
+		for i in 5:
+			draw_colored_polygon(PackedVector2Array([c + Vector2(-18.0 + i * 9.0, 14), c + Vector2(-10.0 + i * 9.0, 14), c + Vector2(-14.0 + i * 9.0, 22)]), Color.WHITE)
+	# thrown durian seeds
+	for b in boss_shots:
+		var bp: Vector2 = b["p"]
+		for i in 8:
+			var a2 := t * 8.0 + float(i) * TAU / 8.0
+			draw_colored_polygon(PackedVector2Array([bp + Vector2(cos(a2 - 0.3), sin(a2 - 0.3)) * 8.0, bp + Vector2(cos(a2), sin(a2)) * 15.0, bp + Vector2(cos(a2 + 0.3), sin(a2 + 0.3)) * 8.0]), Color("5f7d27"))
+		draw_circle(bp, 10.0, Color("8a5a2b"))
+		draw_circle(bp + Vector2(-3, -3), 4.0, Color("c79a5a"))
+
 # ------------------------------------------------------------- enemies ---
 
 func draw_enemy(e: Dictionary) -> void:
@@ -1619,6 +1815,16 @@ func draw_hud() -> void:
 	txt("%03d" % maxi(0, int(time_left)), Vector2(800, 46), 26, Color.WHITE)
 	txt("NYAWA", Vector2(990, 22), 16, Color("ff9a9a"))
 	txt("x %d" % maxi(lives, 0), Vector2(990, 46), 26, Color.WHITE)
+
+	# boss health bar
+	if boss["active"] and not boss["done"]:
+		var bw := 420.0
+		var bx := (SCREEN_W - bw) * 0.5
+		txt("RAJA DURIAN", Vector2(bx, 82), 18, Color("ff6a7a"), HORIZONTAL_ALIGNMENT_CENTER, bw)
+		draw_rect(Rect2(bx - 3, 90, bw + 6, 20), Color(0, 0, 0, 0.7))
+		draw_rect(Rect2(bx, 93, bw * float(maxi(boss["hp"], 0)) / BOSS_HP, 14), Color("ff3f5a"))
+		for i in range(1, BOSS_HP):
+			draw_rect(Rect2(bx + bw * i / BOSS_HP - 1, 93, 2, 14), Color(0, 0, 0, 0.8))
 
 	# active power-ups / abilities
 	if state == "play":
