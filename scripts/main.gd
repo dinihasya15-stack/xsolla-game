@@ -65,12 +65,15 @@ var touches := {}            # finger index -> screen position
 var show_touch := false
 
 var font: Font
+var settings: CanvasLayer
 
 
 func _ready() -> void:
 	for i in range(2, 13):
 		levels.append({"name": "Level %d" % i, "desc": "Coming soon", "open": false})
 	font = ThemeDB.fallback_font
+	settings = preload("res://scripts/settings.gd").new()
+	add_child(settings)
 	show_touch = DisplayServer.is_touchscreen_available()
 	build_level()
 	reset_player()
@@ -345,6 +348,8 @@ func new_game() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if (event is InputEventMouseButton or event is InputEventScreenTouch) and settings.blocks(event.position):
+		return
 	if event is InputEventScreenTouch:
 		show_touch = true
 		if event.pressed:
