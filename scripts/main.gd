@@ -13,12 +13,20 @@ const FLAG_X := 150
 const PLAYER_SIZE := Vector2(30, 42)
 const ENEMY_SIZE := Vector2(40, 36)
 
+# boss arena: flat ground after the stairs
+const BOSS_SIZE := Vector2(96, 96)
+const BOSS_HP := 3
+const ARENA_L := 144.0 * T
+const BOSS_TRIGGER_X := 146.0 * T
+
 var grid := {}               # Vector2i -> String tile type
 var bumps := {}              # Vector2i -> remaining bump anim time
 var coins: Array = []        # Vector2 positions
 var enemies: Array = []      # Dictionaries
 var particles: Array = []    # Dictionaries
 var popups: Array = []       # floating score text
+var boss := {}               # end-of-level boss state (see reset_boss)
+var boss_shots: Array = []   # plasma bolts fired by the boss
 
 var state := "title"         # title, menu, play, dead, over, win
 
@@ -169,6 +177,7 @@ func build_level() -> void:
 		add_enemy(ex, "roller")
 	for ex in [40, 60, 82, 98, 120]:
 		add_enemy(ex, "flyer")
+	reset_boss()
 
 
 func add_enemy(tx: int, kind: String) -> void:
@@ -255,6 +264,8 @@ func reset_player() -> void:
 
 
 func respawn() -> void:
+	if not boss["done"]:
+		reset_boss()   # dying mid-fight resets the boss
 	p_pos = checkpoint
 	p_vel = Vector2.ZERO
 	p_face = 1
@@ -566,6 +577,10 @@ func update_play(dt: float) -> void:
 			dash_unlocked = true
 			popups.append({"pos": p_pos + Vector2(-30, -85), "text": "DASH UNLOCKED! (C / button)", "life": 2.8, "col": Color(1, 0.5, 0.95)})
 
+	if p_pos.x > 130 * T and checkpoint.x < 130 * T:
+		checkpoint = Vector2(131 * T, (GROUND_Y - 1) * T - 4)
+		popups.append({"pos": p_pos + Vector2(0, -50), "text": "CHECKPOINT!", "life": 1.4, "col": Color(0.4, 1, 0.6)})
+
 	# fall in a pit
 	if p_pos.y > H * T + 60:
 		if settings.god_mode:
@@ -579,9 +594,10 @@ func update_play(dt: float) -> void:
 	update_coins(dt)
 	update_powerups()
 	update_enemies(dt)
+	update_boss(dt)
 
-	# goal
-	if p_pos.x > FLAG_X * T and state == "play":
+	# goal (only open once the boss is beaten)
+	if p_pos.x > FLAG_X * T and state == "play" and boss["done"]:
 		var bonus := int(time_left) * 10
 		score += 1000 + bonus
 		popups.append({"pos": p_pos + Vector2(0, -60), "text": "+%d" % (1000 + bonus), "life": 2.0, "col": Color(1, 1, 0.3)})
@@ -707,6 +723,125 @@ func update_enemies(dt: float) -> void:
 				return
 
 
+# ----------------------------------------------------------------- boss ---
+
+func reset_boss() -> void:
+	boss = {
+		"p": Vector2(7400, GROUND_Y * T - BOSS_SIZE.y),
+		"vy": 0.0, "jvx": 0.0, "on_floor": true,
+		"hp": BOSS_HP, "active": false, "stun": 0.0,
+		"dir": -1, "cd": 1.5, "dying": 0.0, "done": false,
+	}
+	boss_shots.clear()
+
+
+func update_boss(dt: float) -> void:
+	if boss["done"] or state != "play":
+		return
+	if not boss["active"]:
+		if p_pos.x > BOSS_TRIGGER_X:
+			boss["active"] = true
+			popups.append({"pos": Vector2(p_pos.x - 80, 200), "text": "BOSS: KL OVERLORD", "life": 2.2, "col": Color(1, 0.4, 0.5)})
+		return
+
+	# energy barrier keeps the player in the arena
+	p_pos.x = clampf(p_pos.x, ARENA_L, W * T - PLAYER_SIZE.x)
+
+	var bp: Vector2 = boss["p"]
+	if boss["dying"] > 0.0:
+		boss["dying"] -= dt
+		burst(bp + Vector2(randf() * BOSS_SIZE.x, randf() * BOSS_SIZE.y), Color(1, 0.6, 0.2), 3, 260.0)
+		if boss["dying"] <= 0.0:
+			boss["done"] = true
+			score += 5000
+			burst(bp + BOSS_SIZE * 0.5, Color(1, 0.9, 0.3), 60, 420.0)
+			popups.append({"pos": bp + Vector2(0, -20), "text": "BOSS DEFEATED! +5000", "life": 2.5, "col": Color(1, 1, 0.3)})
+		return
+
+	var rage: int = BOSS_HP - int(boss["hp"])   # 0..2, boss gets nastier as it is hurt
+	boss["stun"] = maxf(0.0, boss["stun"] - dt)
+	boss["cd"] -= dt
+	var stunned: bool = boss["stun"] > 0.0
+	var to_player := signf((p_pos.x + PLAYER_SIZE.x * 0.5) - (bp.x + BOSS_SIZE.x * 0.5))
+
+	var vx := 0.0
+	if not stunned:
+		if boss["on_floor"]:
+			if to_player != 0.0:
+				boss["dir"] = int(to_player)
+			vx = boss["dir"] * (60.0 + rage * 35.0)
+			if boss["cd"] <= 0.0:
+				if randf() < 0.5:
+					boss["vy"] = -950.0               # leap towards the player
+					boss["jvx"] = boss["dir"] * (200.0 + rage * 60.0)
+					boss["on_floor"] = false
+				else:
+					boss_shoot(rage)
+				boss["cd"] = 1.9 - rage * 0.35
+		else:
+			vx = boss["jvx"]
+
+	var vy: float = boss["vy"] + GRAVITY * dt
+	var res := move_box(bp, BOSS_SIZE, Vector2(vx, vy), dt)
+	bp = res["p"]
+	bp.x = clampf(bp.x, ARENA_L, W * T - BOSS_SIZE.x)
+	boss["p"] = bp
+	var landed: bool = res["floor"] and not boss["on_floor"]
+	boss["on_floor"] = res["floor"]
+	boss["vy"] = 0.0 if res["floor"] else res["v"].y
+	if landed:
+		burst(bp + Vector2(BOSS_SIZE.x * 0.5, BOSS_SIZE.y), Color(1, 0.8, 1), 14, 220.0)
+
+	# plasma bolts
+	for i in range(boss_shots.size() - 1, -1, -1):
+		var b: Dictionary = boss_shots[i]
+		b["p"] += b["v"] * dt
+		if b["p"].x < ARENA_L - 20.0 or b["p"].x > W * T + 20.0:
+			boss_shots.remove_at(i)
+		elif Rect2(p_pos, PLAYER_SIZE).intersects(Rect2(b["p"] - Vector2(10, 10), Vector2(20, 20))):
+			boss_shots.remove_at(i)
+			kill_player()
+			return
+
+	# touching the boss: stomp (or dash) it, otherwise it hurts. A stunned boss is harmless.
+	if Rect2(p_pos, PLAYER_SIZE).intersects(Rect2(bp, BOSS_SIZE)):
+		var feet := p_pos.y + PLAYER_SIZE.y
+		var stomp := p_vel.y > 50.0 and feet < bp.y + 36.0
+		if stunned:
+			if stomp:
+				p_vel.y = -500.0
+		elif stomp or dash_t > 0.0:
+			hit_boss()
+			p_vel.y = -620.0
+			dash_t = 0.0
+		else:
+			kill_player()
+
+
+func boss_shoot(rage: int) -> void:
+	var bp: Vector2 = boss["p"]
+	var d: int = boss["dir"]
+	boss_shots.append({
+		"p": Vector2(bp.x + BOSS_SIZE.x * 0.5 + d * 60.0, GROUND_Y * T - 26.0),
+		"v": Vector2(d * (300.0 + rage * 80.0), 0.0),
+	})
+
+
+func hit_boss() -> void:
+	var bp: Vector2 = boss["p"]
+	boss["hp"] -= 1
+	boss["stun"] = 1.3
+	boss["vy"] = -300.0
+	boss["on_floor"] = false
+	boss["jvx"] = 0.0
+	score += 500
+	burst(bp + BOSS_SIZE * 0.5, Color(1, 0.5, 0.2), 24, 320.0)
+	popups.append({"pos": bp + Vector2(0, -30), "text": "HIT! +500", "life": 1.0, "col": Color(1, 0.9, 0.3)})
+	if boss["hp"] <= 0:
+		boss["dying"] = 1.6
+		boss_shots.clear()
+
+
 func squash_enemy(e: Dictionary) -> void:
 	e["alive"] = false
 	e["squash"] = 0.5
@@ -788,7 +923,11 @@ func _draw() -> void:
 	draw_tiles()
 	draw_coins()
 	draw_powerups()
-	draw_portal()
+	if boss["done"]:
+		draw_portal()
+	if boss["active"] and not boss["done"]:
+		draw_rect(Rect2(ARENA_L - 4.0, 0, 6, GROUND_Y * T), Color(0.2, 0.9, 1.0, 0.35 + 0.15 * sin(t * 6.0)))
+	draw_boss()
 	for e in enemies:
 		draw_enemy(e)
 	if state != "title" and state != "menu":
@@ -1093,6 +1232,42 @@ func draw_powerups() -> void:
 				draw_rect(Rect2(c + Vector2(6, -11), Vector2(6, 4)), Color.WHITE)
 
 
+func draw_boss() -> void:
+	if boss["done"]:
+		return
+	var o: Vector2 = boss["p"]
+	if boss["dying"] > 0.0:
+		o += Vector2(randf_range(-4, 4), randf_range(-3, 3))
+	var d: int = boss["dir"]
+	var flash: bool = boss["stun"] > 0.0 and int(t * 16.0) % 2 == 0
+	var body := Color("f0f0ff") if flash else Color("3b2a8f")
+	var trim := Color("ff4fd8")
+	var eye := Color("ff3f5a") if boss["active"] else Color("7a4a6a")
+	# treads
+	draw_rect(Rect2(o + Vector2(0, 76), Vector2(96, 20)), Color("1a0a5a"))
+	draw_rect(Rect2(o + Vector2(0, 76), Vector2(96, 5)), Color("32e0ff"))
+	# cannon arm (points where the boss faces)
+	draw_rect(Rect2(o + Vector2(88.0 if d > 0 else -16.0, 40), Vector2(24, 16)), Color("1a0a5a"))
+	draw_rect(Rect2(o + Vector2(104.0 if d > 0 else -16.0, 44), Vector2(8, 8)), trim)
+	# torso
+	draw_rect(Rect2(o + Vector2(8, 24), Vector2(80, 56)), body)
+	draw_rect(Rect2(o + Vector2(8, 24), Vector2(80, 6)), trim)
+	draw_circle(o + Vector2(48, 54), 13.0, Color("1a0a5a"))
+	draw_circle(o + Vector2(48, 54), 8.0 + sin(t * 6.0) * 2.0, Color("32e0ff"))
+	# head, antenna, eyes
+	draw_rect(Rect2(o + Vector2(18, 0), Vector2(60, 30)), body)
+	draw_rect(Rect2(o + Vector2(45, -18), Vector2(6, 18)), Color("9ad8ff"))
+	draw_circle(o + Vector2(48, -20), 6.0, trim)
+	draw_rect(Rect2(o + Vector2(26, 10), Vector2(18, 10)), eye)
+	draw_rect(Rect2(o + Vector2(52, 10), Vector2(18, 10)), eye)
+	draw_rect(Rect2(o + Vector2(26, 8), Vector2(18, 4)), Color("1a0a5a"))
+	draw_rect(Rect2(o + Vector2(52, 8), Vector2(18, 4)), Color("1a0a5a"))
+	# plasma bolts
+	for b in boss_shots:
+		draw_circle(b["p"], 11.0, Color(1, 0.3, 0.85, 0.6))
+		draw_circle(b["p"], 6.0, Color.WHITE)
+
+
 func draw_enemy(e: Dictionary) -> void:
 	if e["alive"]:
 		if e["type"] == "flyer":
@@ -1218,6 +1393,16 @@ func draw_hud() -> void:
 	txt("%03d" % maxi(0, int(time_left)), Vector2(740, 46), 26, Color.WHITE)
 	txt("LIVES", Vector2(980, 22), 16, Color("ff9a9a"))
 	txt("x %d" % maxi(lives, 0), Vector2(980, 46), 26, Color.WHITE)
+
+	# boss health bar
+	if boss["active"] and not boss["done"]:
+		var bw := 420.0
+		var bx := (SCREEN_W - bw) * 0.5
+		txt("KL OVERLORD", Vector2(bx, 82), 18, Color("ff6a7a"), HORIZONTAL_ALIGNMENT_CENTER, bw)
+		draw_rect(Rect2(bx - 3, 90, bw + 6, 20), Color(0, 0, 0, 0.7))
+		draw_rect(Rect2(bx, 93, bw * float(maxi(boss["hp"], 0)) / BOSS_HP, 14), Color("ff3f5a"))
+		for i in range(1, BOSS_HP):
+			draw_rect(Rect2(bx + bw * i / BOSS_HP - 1, 93, 2, 14), Color(0, 0, 0, 0.8))
 
 	# active power-ups / abilities
 	if state == "play":
