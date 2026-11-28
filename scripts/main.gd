@@ -20,7 +20,14 @@ var enemies: Array = []      # Dictionaries
 var particles: Array = []    # Dictionaries
 var popups: Array = []       # floating score text
 
-var state := "title"         # title, play, dead, over, win
+var state := "title"         # title, menu, play, dead, over, win
+
+# level select
+const PER_PAGE := 6
+const COLS := 3
+var levels := [{"name": "Test", "desc": "Neon streets of KL", "open": true}]
+var menu_sel := 0
+var cur_level := 0
 var t := 0.0
 var cam_x := 0.0
 
@@ -61,6 +68,8 @@ var font: Font
 
 
 func _ready() -> void:
+	for i in range(2, 13):
+		levels.append({"name": "Level %d" % i, "desc": "Coming soon", "open": false})
 	font = ThemeDB.fallback_font
 	show_touch = DisplayServer.is_touchscreen_available()
 	build_level()
@@ -255,6 +264,72 @@ func respawn() -> void:
 	cam_x = clampf(p_pos.x - 400.0, 0.0, W * T - SCREEN_W)
 
 
+func page_count() -> int:
+	return ceili(float(levels.size()) / PER_PAGE)
+
+
+func card_rect(i: int) -> Rect2:
+	var local := i % PER_PAGE
+	return Rect2(100 + (local % COLS) * 370, 200 + (local / COLS) * 200, 340, 180)
+
+
+func arrow_rect(dir: int) -> Rect2:
+	return Rect2(20 if dir < 0 else 1200, 300, 60, 100)
+
+
+func change_page(dir: int) -> void:
+	var page := menu_sel / PER_PAGE + dir
+	if page < 0 or page >= page_count():
+		return
+	menu_sel = mini(page * PER_PAGE + menu_sel % PER_PAGE, levels.size() - 1)
+
+
+func menu_move(dx: int, dy: int) -> void:
+	var local := menu_sel % PER_PAGE
+	var page := menu_sel / PER_PAGE
+	var col := local % COLS
+	var row := local / COLS
+	if dx != 0:
+		var nc := col + dx
+		if nc >= 0 and nc < COLS:
+			menu_sel = mini(menu_sel + dx, levels.size() - 1)
+		elif dx > 0 and page + 1 < page_count():
+			menu_sel = mini((page + 1) * PER_PAGE + row * COLS, levels.size() - 1)
+		elif dx < 0 and page > 0:
+			menu_sel = (page - 1) * PER_PAGE + row * COLS + COLS - 1
+	elif dy != 0:
+		var nl := local + dy * COLS
+		if nl >= 0 and nl < PER_PAGE and page * PER_PAGE + nl < levels.size():
+			menu_sel = page * PER_PAGE + nl
+
+
+func open_menu() -> void:
+	state = "menu"
+	touches.clear()
+
+
+func start_level(i: int) -> void:
+	if not levels[i]["open"]:
+		return
+	cur_level = i
+	new_game()
+
+
+func menu_click(pos: Vector2) -> void:
+	if arrow_rect(-1).has_point(pos):
+		change_page(-1)
+		return
+	if arrow_rect(1).has_point(pos):
+		change_page(1)
+		return
+	var first := menu_sel / PER_PAGE * PER_PAGE
+	for i in range(first, mini(first + PER_PAGE, levels.size())):
+		if card_rect(i).has_point(pos):
+			menu_sel = i
+			start_level(i)
+			return
+
+
 func new_game() -> void:
 	dash_unlocked = false
 	score = 0
@@ -274,7 +349,11 @@ func _input(event: InputEvent) -> void:
 		show_touch = true
 		if event.pressed:
 			touches[event.index] = event.position
-			if state == "title" or state == "over" or state == "win":
+			if state == "title":
+				open_menu()
+			elif state == "menu":
+				menu_click(event.position)
+			elif state == "over" or state == "win":
 				new_game()
 		else:
 			touches.erase(event.index)
@@ -282,11 +361,43 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenDrag:
 		touches[event.index] = event.position
 		return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if state == "title":
+			open_menu()
+		elif state == "menu":
+			menu_click(event.position)
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_ESCAPE:
-			get_tree().quit()
-		elif event.keycode == KEY_ENTER or event.keycode == KEY_SPACE or event.keycode == KEY_KP_ENTER:
-			if state == "title" or state == "over" or state == "win":
+		var k: int = event.keycode
+		var confirm := k == KEY_ENTER or k == KEY_SPACE or k == KEY_KP_ENTER
+		if k == KEY_ESCAPE:
+			if state == "title":
+				get_tree().quit()
+			elif state == "menu":
+				state = "title"
+			else:
+				open_menu()
+		elif state == "title" and confirm:
+			open_menu()
+		elif state == "menu":
+			if k == KEY_LEFT or k == KEY_A:
+				menu_move(-1, 0)
+			elif k == KEY_RIGHT or k == KEY_D:
+				menu_move(1, 0)
+			elif k == KEY_UP or k == KEY_W:
+				menu_move(0, -1)
+			elif k == KEY_DOWN or k == KEY_S:
+				menu_move(0, 1)
+			elif k == KEY_PAGEUP:
+				change_page(-1)
+			elif k == KEY_PAGEDOWN:
+				change_page(1)
+			elif confirm:
+				start_level(menu_sel)
+		elif state == "over" or state == "win":
+			if k == KEY_M:
+				open_menu()
+			elif confirm:
 				new_game()
 
 
@@ -295,7 +406,7 @@ func _process(delta: float) -> void:
 	t += dt
 	update_effects(dt)
 	match state:
-		"title":
+		"title", "menu":
 			cam_x = fposmod(t * 120.0, W * T - SCREEN_W)
 		"play":
 			update_play(dt)
@@ -670,7 +781,7 @@ func _draw() -> void:
 	draw_portal()
 	for e in enemies:
 		draw_enemy(e)
-	if state != "title":
+	if state != "title" and state != "menu":
 		draw_robot()
 	for p in particles:
 		var a: float = clampf(p["life"] * 2.0, 0.0, 1.0)
@@ -1092,7 +1203,7 @@ func draw_hud() -> void:
 	txt("ENERGY", Vector2(260, 22), 16, Color("ffe14a"))
 	txt("x %02d" % coin_count, Vector2(260, 46), 26, Color.WHITE)
 	txt("WORLD", Vector2(500, 22), 16, Color("7affc8"))
-	txt("KL-1", Vector2(500, 46), 26, Color.WHITE)
+	txt(str(levels[cur_level]["name"]).to_upper(), Vector2(500, 46), 26, Color.WHITE)
 	txt("TIME", Vector2(740, 22), 16, Color("9ad8ff"))
 	txt("%03d" % maxi(0, int(time_left)), Vector2(740, 46), 26, Color.WHITE)
 	txt("LIVES", Vector2(980, 22), 16, Color("ff9a9a"))
@@ -1135,11 +1246,39 @@ func draw_hud() -> void:
 		txt("Stomp drones, wheelbots and flybots. Collect energy crystals. Bonk ? blocks for power-ups.", Vector2(0, 440), 22, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
 		txt("Reach the PORTAL at the end of the level!   (Dash unlocks at the checkpoint.)", Vector2(0, 475), 22, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
 		txt("PRESS ENTER / SPACE / TAP TO START", Vector2(0, 560), 34, Color(1, 1, 1, 0.5 + pulse * 0.5), HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
+	elif state == "menu":
+		draw_rect(Rect2(0, 0, SCREEN_W, 720), Color(0.05, 0.0, 0.2, 0.72))
+		txt("SELECT LEVEL", Vector2(0, 140), 70, Color("32e0ff"), HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
+		var cur_page := menu_sel / PER_PAGE
+		var first := cur_page * PER_PAGE
+		for i in range(first, mini(first + PER_PAGE, levels.size())):
+			var r := card_rect(i)
+			var lv: Dictionary = levels[i]
+			var open: bool = lv["open"]
+			var sel := i == menu_sel
+			var pop := 1.0 + (0.04 * (0.5 + 0.5 * sin(t * 6.0)) if sel else 0.0)
+			var rr := Rect2(r.get_center() - r.size * pop * 0.5, r.size * pop)
+			draw_rect(rr, Color("1d1170") if open else Color(0.12, 0.1, 0.25))
+			draw_rect(rr, Color("ff4fd8") if sel else Color("5b3bd6"), false, 6.0 if sel else 3.0)
+			draw_rect(Rect2(rr.position + Vector2(10, 10), Vector2(rr.size.x - 20, 80)), Color("ff8a2b") if open else Color(0.25, 0.22, 0.4))
+			txt(str(i + 1), rr.position + Vector2(0, 78), 64, Color.WHITE if open else Color(1, 1, 1, 0.35), HORIZONTAL_ALIGNMENT_CENTER, rr.size.x)
+			txt(str(lv["name"]), rr.position + Vector2(0, 130), 32, Color("ffe14a") if open else Color(1, 1, 1, 0.4), HORIZONTAL_ALIGNMENT_CENTER, rr.size.x)
+			txt(str(lv["desc"]) if open else "LOCKED", rr.position + Vector2(0, 162), 20, Color.WHITE if open else Color(1, 1, 1, 0.4), HORIZONTAL_ALIGNMENT_CENTER, rr.size.x)
+		# page arrows + indicator
+		for d: int in [-1, 1]:
+			var ar := arrow_rect(d)
+			var can: bool = cur_page + d >= 0 and cur_page + d < page_count()
+			var ac := Color("ff4fd8") if can else Color(1, 1, 1, 0.2)
+			var m := ar.get_center()
+			var pts := PackedVector2Array([m + Vector2(-d * 18, 0), m + Vector2(d * 18, -34), m + Vector2(d * 18, 34)])
+			draw_colored_polygon(pts, ac)
+		txt("PAGE %d / %d" % [cur_page + 1, page_count()], Vector2(0, 640), 28, Color("32e0ff"), HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
+		txt("ARROWS: choose / change page     ENTER / SPACE / CLICK / TAP: play     ESC: back", Vector2(0, 685), 20, Color(1, 1, 1, 0.8), HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
 	elif state == "over":
 		draw_rect(Rect2(0, 0, SCREEN_W, 720), Color(0.1, 0.0, 0.1, 0.65))
 		txt("GAME OVER", Vector2(0, 340), 90, Color("ff4f6a"), HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
-		txt("Score %06d  -  press ENTER to retry" % score, Vector2(0, 410), 30, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
+		txt("Score %06d  -  ENTER: retry     M: menu" % score, Vector2(0, 410), 30, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
 	elif state == "win":
 		draw_rect(Rect2(0, 0, SCREEN_W, 720), Color(0.0, 0.1, 0.2, 0.55))
-		txt("KL CONQUERED!", Vector2(0, 320), 90, Color("ffe14a"), HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
-		txt("Final score %06d  -  press ENTER to play again" % score, Vector2(0, 400), 30, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
+		txt("LEVEL COMPLETE!", Vector2(0, 320), 90, Color("ffe14a"), HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
+		txt("Final score %06d  -  ENTER: play again     M: menu" % score, Vector2(0, 400), 30, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, SCREEN_W)
